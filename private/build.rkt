@@ -50,6 +50,9 @@
       p
       (path->string p)))
 
+(define-syntax-rule (fsystem str ...)
+  (system (format str ...)))
+
 (define (configure source destination
                    #:mode [mode 'cs]
                    #:helper [helper #false]
@@ -68,26 +71,26 @@
        [else ""])
      (if cc (format "CC=~a " cc) "")
      (if cflags (format "CFLAGS=\"~a\" " cflags) "")
-     (if cppflags (format "CPPFLAGS=\"~a\" " cppflags) "")
+     (if cppflags (format "CPPFLAGS=\"~a ~a\" " cflags cppflags) "")
      (if ldflags (format "LDFLAGS=\"~a\" " ldflags) "")))
   
   (parameterize ([current-directory (build-path source "racket" "src")])
-    (system (format "./configure --prefix=~a ~a" destination config-args))))
+    (fsystem "./configure --prefix=~a ~a" destination config-args)))
 
 (define (build source
                #:j [j 1])
   (parameterize ([current-directory (build-path source "racket" "src")])
-    (system (format "make -j~a" j))))
+    (fsystem "make -j~a" j)))
 
 (define (clean source
                #:j [j 1])
   (parameterize ([current-directory (build-path source "racket" "src")])
-    (system (format "make -j~a clean" j))))
+    (fsystem "make -j~a clean" j)))
 
 (define (install source
                  #:j [j 1])
   (parameterize ([current-directory (build-path source "racket" "src")])
-    (system (format "make -j~a install" j))))
+    (fsystem "make -j~a install" j)))
 
 (define/contract (set-catalog source destination)
   (-> path-string? path-string? void?)
@@ -96,18 +99,18 @@
      (with-output-to-string
        (thunk
         (void
-         (system (format "~a/bin/raco pkg config catalogs"
-                         (->string destination))))))))
+         (fsystem "~a/bin/raco pkg config catalogs"
+                  (->string destination)))))))
   
   (void
-   (system (format "~a/bin/racket -l- pkg/dirs-catalog --immediate ~a/catalog ~a/pkgs"
-                        (->string destination)
-                        (->string destination)
-                        (->string source)))
-   (system (format "~a/bin/raco pkg config --set catalogs ~a"
-                   (->string destination)
-                   (string-join (cons (format "~a/catalog" (->string destination))
-                                      current-catalogs))))))
+   (fsystem "~a/bin/racket -l- pkg/dirs-catalog --immediate ~a/catalog ~a/pkgs"
+            (->string destination)
+            (->string destination)
+            (->string source))
+   (fsystem "~a/bin/raco pkg config --set catalogs ~a"
+            (->string destination)
+            (string-join (cons (format "~a/catalog" (->string destination))
+                               current-catalogs)))))
   
 (define/contract (install-pkgs destination #:docs? [docs? #true] . pkgs)
   (->* (path-string?) (#:docs? boolean?) #:rest (listof symbol?)
@@ -116,10 +119,10 @@
     (string-append
      (if docs? "" "-D"))) 
   (for ([pkg (in-list pkgs)])
-    (system (format "~a/bin/raco pkg install --auto  ~a ~a"
-                    (->string destination)
-                    options
-                    pkg))))
+    (fsystem "~a/bin/raco pkg install --auto  ~a ~a"
+             (->string destination)
+             options
+             pkg)))
 
 (struct version (cs? x y z w)
   #:transparent)
@@ -129,7 +132,7 @@
   (define version
     (with-output-to-string
       (thunk
-       (system (format "~a --version" racket-bin)))))
+       (fsystem "~a --version" racket-bin))))
 
   (define maybe-cs?
     (regexp-match #px"cs" version))
@@ -144,9 +147,9 @@
    (if (seventh maybe-version) (seventh maybe-version) #false)))
 
 (define (set-scope destination scope)
-  (system (format "~a/bin/raco pkg config --set default-scope \"~a\""
-                  (->string destination)
-                  scope)))
+  (fsystem "~a/bin/raco pkg config --set default-scope \"~a\""
+           (->string destination)
+           scope))
 
 ; Main entry function for building Racket
 (define (build-a-racket source destination

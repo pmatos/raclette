@@ -21,12 +21,18 @@
          deta
          gregor
          net/git-checkout
+         threading
+         (for-syntax racket/base)
          racket/cmdline
+         racket/contract
          racket/file
+         racket/function
          (only-in racket/future processor-count)
          racket/string
+         (for-syntax syntax/parse)
+         racket/stxparam
          racket/system
-         (only-in racket/list first rest))
+         (only-in racket/list first last rest))
 
 ;; ---------------------------------------------------------------------------------------------------
 
@@ -55,14 +61,9 @@
   ;; create .raclette in $HOME if doesn't exist yet
   (unless (directory-exists? raclette-dir)
     (make-directory raclette-dir))
-    
-  (define conn
-    (sqlite3-connect #:database db-file
-                     #:mode 'create))
 
-  (create-table! conn 'rkt)
-  
-  (disconnect conn))
+  (with-db-conn conn 'create
+    (create-table! conn 'rkt)))
 
 (define (handle-install args)
   (define maybe-versions
@@ -74,9 +75,9 @@
   (for ([v (in-list maybe-versions)])
     (install v)))
 
-(define (install-destination ref)
+(define/contract (install-destination ref)
   (-> string? path-string?)
-  (build-path raclette-dir "installs" checkout-id))
+  (build-path raclette-dir "installs" ref))
   
 (define (install ref)
   
@@ -117,11 +118,9 @@
   ;; Set it as default if there's none as default
   (unless (get-default)
     (set-default/ref checkout-id))
-  
-  (define conn (sqlite3-connect #:database db-file))
-  (insert-one! conn installation)
-  (disconnect conn))
 
+  (with-db-conn conn 'read/write
+    (insert-one! conn installation)))
 
 (define/contract (get-default)
   (-> (or/c #false rkt?))
@@ -136,7 +135,7 @@
 (define/contract (get-rkt/ref ref)
   (-> string (or/c #false rkt?))
 
-  (with-db-conn 'read-only  
+  (with-db-conn conn 'read-only  
     ;; There can be only one...
     (lookup conn
             (~> (from rkt #:as r)
@@ -145,7 +144,7 @@
 (define/contract (get-rkt version)
   (-> string (or/c #false rkt?))
 
-  (with-db-conn 'read-only  
+  (with-db-conn conn 'read-only  
     ;; There can be only one...
     (lookup conn
             (~> (from rkt #:as r)
@@ -163,18 +162,16 @@
   (void
    (make-file-or-directory-link to-path default-link)))
 
-;; TODO: We need a #:as ... so that the conn variable is accessible outside
-;;       the macro. This is not working until then!!!
-(define-syntax-rule (with-db-conn mode e ...)
-  (begin
-    (define conn #false)
-    (dynamic-wind
-      (thunk
-       (set! conn (sqlite3-connect #:database db-file
-                                   #:mode mode)))
-      (thunk e ...)
-
-      (thunk (when conn (disconnect conn))))))
+(define-syntax (with-db-conn stx)
+  (syntax-parse stx
+    [(_ conn:id mode:expr e:expr ...+)
+     #'(let ([conn #false])             
+         (dynamic-wind
+           (thunk
+            (set! conn (sqlite3-connect #:database db-file
+                                        #:mode mode)))
+           (thunk e ...)
+           (thunk (when conn (disconnect conn)))))]))
 
 (define (handle-remove args)
   ;; Remove racket installation
@@ -189,29 +186,25 @@
      v))
   
   (define rkt
-    (with-db-conn 'read-only
-      (cond
-        [ref? (get-rkt/ref v)]
-        [else (get-rkt v)])))
+    (cond
+      [ref? (get-rkt/ref v)]
+      [else (get-rkt v)]))
 
   (delete-directory/files (rkt-path rkt))
   
   ;; deregister racket
-  (delete! conn rkt))
+  (with-db-conn conn 'read-only
+    (delete! conn rkt)))
 
 (define (show-rkt-1line arkt)
   (printf "~t* ~a~n" (rkt-version arkt)))
   
 (define (handle-show args)
   ;; List all installed rackets
-  (define conn (sqlite3-connect #:database db-file
-                                #:mode 'read-only))
-
-  (printf "Installed Racket:~n")
-  (for ([v (in-entities conn (from rkt #:as r))])
-    (show-rkt-1line v))
-  
-  (disconnect conn))
+  (with-db-conn conn 'read-only
+    (printf "Installed Racket:~n")
+    (for ([v (in-entities conn (from rkt #:as r))])
+      (show-rkt-1line v))))
 
 (define (handle-set args)
   ;; Set default racket
